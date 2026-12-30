@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#101827">
+<title>Neon Highway — HTML5 Racing</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101827;color:#fff;font-family:system-ui,Arial,sans-serif;touch-action:none}
+#game{display:block;width:100vw;height:100vh;background:#182536}
+#hud{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none;font-weight:800;text-shadow:0 2px 4px #000}
+.pill{background:#07111dcc;border:1px solid #ffffff35;border-radius:12px;padding:8px 12px;font-size:14px}
+#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;background:#07111d99}
+.panel{width:min(420px,100%);text-align:center;background:linear-gradient(160deg,#1d3550,#101827);border:1px solid #ffffff35;border-radius:22px;padding:24px;box-shadow:0 18px 60px #0009}
+h1{margin:0 0 8px;font-size:32px;letter-spacing:1px}p{color:#c4d5e6;line-height:1.5}
+button{border:0;border-radius:14px;padding:13px 20px;font-size:16px;font-weight:800;color:#fff;background:linear-gradient(135deg,#00b7ff,#1769ff);box-shadow:0 5px 0 #06418e;cursor:pointer}
+button:active{transform:translateY(3px);box-shadow:0 2px 0 #06418e}
+#controls{position:fixed;bottom:20px;left:0;right:0;display:flex;justify-content:space-between;padding:0 22px;pointer-events:none}
+.ctrl{pointer-events:auto;width:74px;height:68px;border-radius:18px;background:#07111dbb;border:1px solid #ffffff55;font-size:28px;box-shadow:0 5px 0 #0008;touch-action:none}
+#hint{font-size:12px;color:#9eb4c9;margin-top:14px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Neon Highway racing game"></canvas>
+<div id="hud"><div class="pill">SCORE <span id="score">0</span></div><div class="pill">BEST <span id="best">0</span></div><div class="pill">SPEED <span id="speed">0</span></div></div>
+<div id="overlay"><div class="panel"><h1>NEON HIGHWAY</h1><p>Drive through traffic, avoid other cars and beat your high score.</p><button id="start">START RACE</button><div id="hint">Use ◀ ▶ buttons or keyboard arrow keys</div></div></div>
+<div id="controls"><button class="ctrl" id="left" aria-label="Steer left">◀</button><button class="ctrl" id="right" aria-label="Steer right">▶</button></div>
+<script>
+(()=>{
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const scoreEl=document.getElementById('score'),bestEl=document.getElementById('best'),speedEl=document.getElementById('speed');
+const overlay=document.getElementById('overlay'),startBtn=document.getElementById('start');
+let W=innerWidth,H=innerHeight,dpr=1,last=0,playing=false,score=0,best=0,speed=0,roadScroll=0,spawn=0,shake=0;
+try{best=Number(localStorage.getItem('neonHighwayBest')||0)}catch(e){}
+bestEl.textContent=best;
+let player={lane:1,x:0,y:0,w:42,h:76,target:1};
+let traffic=[];
+let keys={left:false,right:false};
+function resize(){W=innerWidth;H=innerHeight;dpr=Math.min(devicePixelRatio||1,2);canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0);player.y=H*.76;player.x=laneX(player.lane);player.w=Math.max(34,Math.min(48,W*.105));player.h=player.w*1.72}
+function road(){return {cx:W/2,topW:W*.34,bottomW:W*.92,topY:H*.12,bottomY:H*1.05}}
+function roadWidthAt(y){let r=road(),t=Math.max(0,Math.min(1,(y-r.topY)/(r.bottomY-r.topY)));return r.topW+(r.bottomW-r.topW)*t}
+function laneX(lane,y=player.y){let r=road(),t=Math.max(0,Math.min(1,(y-r.topY)/(r.bottomY-r.topY))),rw=roadWidthAt(y);return r.cx-rw/2+rw*(lane+.5)/3}
+function drawRoad(){
+ let r=road();let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#28533f');g.addColorStop(1,'#102e29');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // roadside lights and trees
+ for(let i=0;i<12;i++){let y=((i*105+roadScroll*.65)%(H+100))-40;let rw=roadWidthAt(y);for(let s of [-1,1]){let x=W/2+s*(rw/2+22+(y/H)*25);ctx.fillStyle=i%2?'#1d6048':'#174a3b';ctx.beginPath();ctx.arc(x,y,10+(y/H)*10,0,Math.PI*2);ctx.fill();ctx.fillStyle='#f8d66d';ctx.globalAlpha=.6;ctx.beginPath();ctx.arc(x-s*10,y+12,2+(y/H)*2,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;}}
+ // road trapezoid
+ ctx.beginPath();ctx.moveTo(r.cx-r.topW/2,r.topY);ctx.lineTo(r.cx+r.topW/2,r.topY);ctx.lineTo(r.cx+r.bottomW/2,r.bottomY);ctx.lineTo(r.cx-r.bottomW/2,r.bottomY);ctx.closePath();
+ let rg=ctx.createLinearGradient(0,r.topY,0,H);rg.addColorStop(0,'#424b5b');rg.addColorStop(1,'#202735');ctx.fillStyle=rg;ctx.fill();
+ // shoulders
+ ctx.lineWidth=5;ctx.strokeStyle='#e7eaf0';ctx.beginPath();ctx.moveTo(r.cx-r.topW/2,r.topY);ctx.lineTo(r.cx-r.bottomW/2,r.bottomY);ctx.moveTo(r.cx+r.topW/2,r.topY);ctx.lineTo(r.cx+r.bottomW/2,r.bottomY);ctx.stroke();
+ // dashed lane dividers
+ for(let lane=1;lane<=2;lane++){for(let i=0;i<12;i++){let y=((i*78+roadScroll)%(H+90))-45;let rw=roadWidthAt(y),x=r.cx-rw/2+rw*lane/3;let dashH=8+(y/H)*17;ctx.strokeStyle='#d5dce5aa';ctx.lineWidth=1+(y/H)*2;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y+dashH);ctx.stroke();}}
+}
+function car(x,y,w,h,color,isPlayer=false){
+ ctx.save();ctx.translate(x,y);
+ // shadow
+ ctx.fillStyle='#0008';ctx.beginPath();ctx.ellipse(2,h*.12,w*.68,h*.48,0,0,Math.PI*2);ctx.fill();
+ // wheels
+ ctx.fillStyle='#090d14';ctx.fillRect(-w*.57,-h*.27,w*.16,h*.32);ctx.fillRect(w*.41,-h*.27,w*.16,h*.32);ctx.fillRect(-w*.57,h*.19,w*.16,h*.32);ctx.fillRect(w*.41,h*.19,w*.16,h*.32);
+ // body
+ let grad=ctx.createLinearGradient(-w/2,0,w/2,0);grad.addColorStop(0,'#101722');grad.addColorStop(.22,color);grad.addColorStop(.75,color);grad.addColorStop(1,'#101722');
+ ctx.fillStyle=grad;ctx.beginPath();ctx.moveTo(-w*.43,-h*.42);ctx.quadraticCurveTo(-w*.48,-h*.5,-w*.35,-h*.5);ctx.lineTo(w*.35,-h*.5);ctx.quadraticCurveTo(w*.48,-h*.5,w*.43,-h*.42);ctx.lineTo(w*.5,h*.39);ctx.quadraticCurveTo(w*.48,h*.49,w*.36,h*.49);ctx.lineTo(-w*.36,h*.49);ctx.quadraticCurveTo(-w*.48,h*.49,-w*.5,h*.39);ctx.closePath();ctx.fill();
+ // windshield and roof
+ ctx.fillStyle='#14283a';ctx.beginPath();ctx.moveTo(-w*.31,-h*.28);ctx.lineTo(w*.31,-h*.28);ctx.lineTo(w*.25,h*.03);ctx.lineTo(-w*.25,h*.03);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#263f55';ctx.beginPath();ctx.moveTo(-w*.25,h*.09);ctx.lineTo(w*.25,h*.09);ctx.lineTo(w*.3,h*.32);ctx.lineTo(-w*.3,h*.32);ctx.closePath();ctx.fill();
+ ctx.fillStyle=isPlayer?'#bff7ff':'#ffdf9a';ctx.fillRect(-w*.34,-h*.46,w*.2,4);ctx.fillRect(w*.14,-h*.46,w*.2,4);
+ ctx.fillStyle='#ff334e';ctx.fillRect(-w*.35,h*.4,w*.19,4);ctx.fillRect(w*.16,h*.4,w*.19,4);
+ if(isPlayer){ctx.fillStyle='#fff';ctx.fillRect(-2,-h*.42,4,h*.12)}
+ ctx.restore();
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);drawRoad();
+ traffic.forEach(t=>car(laneX(t.lane,t.y),t.y,t.w,t.h,t.color,false));
+ car(player.x,player.y,player.w,player.h,'#00bfff',true);
+ if(shake>0){shake--}
+}
+function spawnCar(){let lane=Math.floor(Math.random()*3);if(traffic.some(t=>t.lane===lane&&t.y<150))return;let w=player.w*(.88+Math.random()*.12);traffic.push({lane,y:-100,w,h:w*1.72,color:['#ff594f','#ffb52e','#a77bff','#e8edf4','#43d17b'][Math.floor(Math.random()*5)]})}
+function crash(){playing=false;overlay.classList.remove('hidden');overlay.querySelector('h1').textContent='RACE OVER';overlay.querySelector('p').textContent='Your score: '+Math.floor(score)+'. Try again and beat your best!';startBtn.textContent='RACE AGAIN';if(score>best){best=Math.floor(score);bestEl.textContent=best;try{localStorage.setItem('neonHighwayBest',best)}catch(e){}}}
+function update(dt){
+ if(!playing)return;
+ speed=240+Math.min(score*.22,260);roadScroll=(roadScroll+speed*dt)%1000;score+=dt*10;
+ if(keys.left)player.target=Math.max(0,player.target-2.5*dt);
+ if(keys.right)player.target=Math.min(2,player.target+2.5*dt);
+ // snap smoothly between lanes
+ player.lane+=(player.target-player.lane)*Math.min(1,dt*9);player.x=laneX(player.lane);
+ spawn-=dt;if(spawn<=0){spawnCar();spawn=Math.max(.48,1.15-score/950)}
+ for(let t of traffic)t.y+=speed*dt*(.78+score/1800);
+ traffic=traffic.filter(t=>t.y<H+130);
+ for(let t of traffic){let tx=laneX(t.lane,t.y);if(Math.abs(tx-player.x)<(t.w+player.w)*.39&&Math.abs(t.y-player.y)<(t.h+player.h)*.38){crash();break}}
+ scoreEl.textContent=Math.floor(score);speedEl.textContent=Math.floor(speed/4);
+}
+function loop(now){let dt=Math.min((now-last)/1000||0,.04);last=now;update(dt);draw();requestAnimationFrame(loop)}
+function start(){score=0;speed=0;spawn=.6;traffic=[];player.lane=1;player.target=1;player.x=laneX(1);scoreEl.textContent='0';overlay.classList.add('hidden');overlay.querySelector('h1').textContent='NEON HIGHWAY';playing=true}
+startBtn.addEventListener('click',start);
+function bindButton(id,dir){let el=document.getElementById(id);let down=e=>{e.preventDefault();keys[dir]=true};let up=e=>{e.preventDefault();keys[dir]=false};el.addEventListener('pointerdown',down);el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);el.addEventListener('pointerleave',up)}
+bindButton('left','left');bindButton('right','right');
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')keys.left=true;if(e.key==='ArrowRight'||e.key==='d')keys.right=true;if((e.key===' '||e.key==='Enter')&&!playing)start()});
+addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='a')keys.left=false;if(e.key==='ArrowRight'||e.key==='d')keys.right=false});
+addEventListener('resize',resize);resize();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
